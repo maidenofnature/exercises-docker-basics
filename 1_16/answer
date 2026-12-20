@@ -1,0 +1,2 @@
+https://exercises-docker-basics-production.up.railway.app/
+I deployed the Python HTTP API from this repository to Railway as a Docker web service. I connected the main branch, selected /1_15 as the service root and chose the Dockerfile builder. The container listens on 0.0.0.0 at port 8080 and runs as a non-root user. I set PORT to 8080, configured /health as the HTTP health check and generated a public HTTPS domain. I verified that the root URL returns the service name and version and that /health returns {"status": "ok"}.
