@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: maidenofnature-docker-course
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    autoDeployTrigger: commit
+    dockerfilePath: ./1_15/Dockerfile
+    dockerContext: ./1_15
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8080"
