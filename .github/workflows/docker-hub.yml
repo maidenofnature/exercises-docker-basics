@@ -1,121 +1,74 @@
-name: Prepare HTTP example
-on: workflow_dispatch
+name: Build and publish Docker demo
+on:
+  push:
+    branches: [main]
+    paths:
+      - '1_15/app.py'
+      - '1_15/test_app.py'
+      - '1_15/Dockerfile'
+      - '.github/workflows/docker-hub.yml'
+  workflow_dispatch:
+    inputs:
+      dockerhub_user:
+        description: Docker Hub username for publication
+        required: true
+        type: string
 permissions:
-  contents: write
+  contents: read
 jobs:
-  add-files:
+  image:
     if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - name: Commit exercise files
+        with:
+          persist-credentials: false
+      - name: Test HTTP responses
+        run: python3 -B -m unittest discover -s 1_15 -v
+      - name: Build and check the container
         shell: bash
         run: |
           set -euo pipefail
-          cat > 1_15/Dockerfile <<'END_OF_FILE'
-          FROM python:3.12-alpine
-          WORKDIR /app
-          COPY app.py .
-          USER 10001:10001
-          EXPOSE 8080
-          HEALTHCHECK --interval=10s --timeout=3s --start-period=3s --retries=3 CMD ["python","-c","from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health',timeout=2).close()"]
-          CMD ["python", "-Bu", "app.py"]
-          END_OF_FILE
-          cat > 1_15/app.py <<'END_OF_FILE'
-          """A dependency-free lab HTTP service."""
-          import json
-          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-          from urllib.parse import urlsplit
-
-
-          class Handler(BaseHTTPRequestHandler):
-              def do_GET(self):
-                  path = urlsplit(self.path).path
-                  if path == "/health":
-                      status, data = 200, {"status": "ok"}
-                  elif path == "/":
-                      status, data = 200, {"service": "docker-course", "version": 1}
-                  else:
-                      status, data = 404, {"error": "not found"}
-                  body = json.dumps(data).encode()
-                  self.send_response(status)
-                  self.send_header("Content-Type", "application/json")
-                  self.send_header("Content-Length", str(len(body)))
-                  self.end_headers()
-                  self.wfile.write(body)
-
-
-          if __name__ == "__main__":
-              ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
-          END_OF_FILE
-          cat > 1_15/test_app.py <<'END_OF_FILE'
-          import http.client
-          import json
-          import threading
-          import unittest
-          from app import Handler, ThreadingHTTPServer
-
-
-          class TestServer(unittest.TestCase):
-              def test_routes(self):
-                  with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-                      thread = threading.Thread(target=server.serve_forever, daemon=True)
-                      thread.start()
-                      try:
-                          for path, status, key, value in [
-                              ("/", 200, "service", "docker-course"),
-                              ("/health", 200, "status", "ok"),
-                              ("/bad", 404, "error", "not found"),
-                          ]:
-                              with self.subTest(path=path):
-                                  conn = http.client.HTTPConnection(*server.server_address, timeout=3)
-                                  conn.request("GET", path)
-                                  result = conn.getresponse()
-                                  self.assertEqual(result.status, status)
-                                  self.assertEqual(json.load(result)[key], value)
-                                  conn.close()
-                      finally:
-                          server.shutdown()
-                          thread.join()
-          END_OF_FILE
-          cat > 1_15/.dockerignore <<'END_OF_FILE'
-          .git
-          .github
-          .env
-          __pycache__
-          *.log
-          END_OF_FILE
-          cat > 1_15/README.md <<'END_OF_FILE'
-          # Docker course HTTP service
-
-          A small HTTP service for DevOps with Docker exercise 1.15. It runs as a non-root user and has no third-party Python dependencies.
-
-          ## Run locally
-
-          From the repository root, build and run the image.
-
-          ```sh
-          docker build -t docker-course-api:local 1_15
-          docker run --rm -p 127.0.0.1:8080:8080 docker-course-api:local
-          ```
-
-          Open [the service](http://127.0.0.1:8080/) or check its health in another terminal.
-
-          ```sh
-          curl -fsS http://127.0.0.1:8080/health
-          ```
-
-          The expected response is `{"status": "ok"}`. The root endpoint returns the service name and version. Unknown paths return a JSON error with HTTP status 404.
-
-          ## Tests
-
-          Run `python3 -m unittest discover -s 1_15 -v` from the repository root. The image includes a health check and listens on port 8080.
-          END_OF_FILE
-          python3 -B -m unittest discover -s 1_15 -v
-          git add -f -- 1_15/Dockerfile 1_15/app.py 1_15/test_app.py 1_15/.dockerignore 1_15/README.md
-          git diff --cached --check
-          if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Add tested HTTP service for exercise 1.15'
-            git push origin HEAD:main
-          fi
+          docker build --pull -t docker-course-api:local 1_15
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 docker-course-api:local
+          trap 'docker rm -f smoke' EXIT
+          curl --retry 8 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/health | grep '"ok"'
+          test "$(docker exec smoke id -u)" = 10001
+          for i in {1..20}; do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' smoke)" = healthy ]; then break; fi
+            sleep 1
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' smoke)" = healthy
+          docker image ls docker-course-api
+          docker save docker-course-api:local | gzip > docker-course-api.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-course-api-linux-amd64
+          path: docker-course-api.tar.gz
+          retention-days: 7
+          compression-level: 0
+      - name: Check Docker Hub namespace
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NAMESPACE: ${{ inputs.dockerhub_user }}
+        run: |
+          [[ "$NAMESPACE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+      - name: Sign in to Docker Hub
+        if: github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ inputs.dockerhub_user }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish tested image and verify the tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NAMESPACE: ${{ inputs.dockerhub_user }}
+        run: |
+          set -euo pipefail
+          image="$NAMESPACE/docker-course-api"
+          docker tag docker-course-api:local "$image:$GITHUB_SHA"
+          docker tag docker-course-api:local "$image:latest"
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:latest"
+          docker buildx imagetools inspect "$image:latest"
