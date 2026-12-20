@@ -1,0 +1,44 @@
+name: Docker CLI exercises
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/cli-labs.yml
+permissions: {}
+jobs:
+  exercises:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Start two containers, stop one, list and clean up
+        run: |
+          first=$(docker run -d nginx)
+          second=$(docker run -d nginx)
+          docker stop "$first"
+          docker ps -a
+          docker stop "$second"
+          docker rm "$first" "$second"
+          docker rmi nginx
+          docker ps -a
+          docker images nginx
+      - name: Read the application log
+        run: |
+          docker run -d --name dwd-log devopsdockeruh/simple-web-service:ubuntu
+          timeout 16 docker exec dwd-log tail -f ./text.log || test "$?" = 124
+          docker rm -f dwd-log
+      - name: Compare the two image sizes
+        run: |
+          docker pull devopsdockeruh/simple-web-service:alpine
+          docker image ls devopsdockeruh/simple-web-service
+          docker run -d --name dwd-alpine devopsdockeruh/simple-web-service:alpine
+          timeout 16 docker exec dwd-alpine tail -f ./text.log || test "$?" = 124
+          docker rm -f dwd-alpine
+      - name: Run the Docker Hub exercise with the documented input
+        run: |
+          printf 'basics\n' | docker run --rm -i devopsdockeruh/pull_exercise
+      - name: Install curl inside a running Ubuntu container
+        run: |
+          docker run -dit --name dwd-client ubuntu sh -c 'while true; do echo "Input website:"; read website; echo "Searching.."; sleep 1; curl http://$website; done'
+          docker exec dwd-client bash -ec 'apt-get update && apt-get install -y curl'
+          docker exec dwd-client curl --version
+          docker rm -f dwd-client
