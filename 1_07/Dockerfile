@@ -1,5 +1,5 @@
 FROM ubuntu:24.04
 WORKDIR /usr/src/app
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y curl ca-certificates --no-install-recommends && rm -rf /var/lib/apt/lists/*
 COPY script.sh .
 CMD ["sh", "./script.sh"]
