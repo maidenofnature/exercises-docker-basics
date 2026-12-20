@@ -1,0 +1,4 @@
+docker build -f Dockerfile.frontend -t dwd-ui ..
+docker build -f Dockerfile.backend -t dwd-api ..
+docker run -d --rm -p 127.0.0.1:8080:8080 dwd-api
+docker run -d --rm -p 127.0.0.1:5001:5001 dwd-ui
